@@ -66,6 +66,7 @@ import org.gradle.api.tasks.SkipWhenEmpty
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.TaskAction
 
+import java.nio.file.Files
 import javax.annotation.Nullable
 import javax.inject.Inject
 
@@ -654,9 +655,41 @@ public abstract class GenerateProtoTask extends DefaultTask {
       }
     }
 
-    List<List<String>> cmds = generateCmds(baseCmd, protoFiles, getCmdLengthLimit())
-    for (List<String> cmd : cmds) {
+    withProtocCommands(baseCmd, protoFiles, getCmdLengthLimit()) { List<String> cmd ->
       compileFiles(cmd)
+    }
+  }
+
+  @PackageScope
+  void withProtocCommands(List<String> baseCmd, List<File> protoFiles, int cmdLengthLimit,
+                          Action<List<String>> action) {
+    List<List<String>> cmds = generateCmds(baseCmd, protoFiles, cmdLengthLimit)
+    if (!generateDescriptorSet || cmds.size() <= 1) {
+      for (List<String> cmd : cmds) {
+        action.execute(cmd)
+      }
+      return
+    }
+
+    // Each invocation replaces the descriptor set. Give protoc all inputs in one
+    // argument file so it can also resolve shared imports exactly once.
+    File argsFile = Files.createTempFile(temporaryDir.toPath(), 'protoc-', '.args').toFile()
+    try {
+      argsFile.withWriter('UTF-8') { Writer writer ->
+        // protoc reads one literal argument per line without shell quoting.
+        for (String arg : baseCmd.tail() + protoFiles*.path) {
+          if (arg.contains('\n') || arg.contains('\r')) {
+            throw new GradleException('A protoc argument cannot contain a line break in an argument file.')
+          }
+          writer.write(arg)
+          writer.write('\n')
+        }
+      }
+      action.execute([baseCmd[0], '@' + argsFile.absolutePath])
+    } finally {
+      if (!argsFile.delete()) {
+        logger.warn("Unable to delete protoc argument file ${argsFile}")
+      }
     }
   }
 
@@ -711,6 +744,10 @@ public abstract class GenerateProtoTask extends DefaultTask {
     if (result.exitValue() == 0) {
       logger.log(LogLevel.INFO, output)
     } else {
+      // Older protoc treats @file as an input filename and sees no output flags.
+      if (cmd.size() == 2 && cmd[1].startsWith('@') && output.contains('Missing output directives.')) {
+        output += '\nLarge descriptor sets require protoc 3.5 or newer for @file support.'
+      }
       throw new GradleException(output)
     }
   }

@@ -1,6 +1,7 @@
 package com.google.protobuf.gradle
 
 import groovy.transform.CompileDynamic
+import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.BuildResult
@@ -578,6 +579,90 @@ class ProtobufJavaPluginTest extends Specification {
 
     then: "it splits appropriately"
     cmds.size() == 1 && cmds[0] == ["protoc", "short.proto", "long_proto_name.proto"]
+  }
+
+  void "test large descriptor sets use one argument file for all inputs"() {
+    given:
+    GenerateProtoTask task = setupBasicProject().tasks.generateProto
+    task.generateDescriptorSet = true
+    List<String> baseCmd = ['protoc', '-Iproto dir', '--java_out=java dir',
+                            '--descriptor_set_out=all.desc', '--include_imports', '--include_source_info']
+    List<File> inputs = [new File('a b.proto'), new File('café.proto'), new File('last.proto')]
+    List<String> arguments = []
+
+    when:
+    task.withProtocCommands(baseCmd, inputs, 140) { cmd ->
+      assert cmd.size() == 2
+      assert cmd[0] == 'protoc'
+      assert cmd[1].startsWith('@')
+      arguments.add(new File(cmd[1].substring(1)).getText('UTF-8'))
+    }
+
+    then:
+    arguments == [(baseCmd.tail() + inputs*.path).join('\n') + '\n']
+    !task.temporaryDir.listFiles().any { file -> file.name.endsWith('.args') }
+  }
+
+  void "test normal commands when the descriptor fits or is disabled"() {
+    given:
+    GenerateProtoTask task = setupBasicProject().tasks.generateProto
+    task.generateDescriptorSet = enabled
+    List<String> baseCmd = ['protoc', enabled ? '--descriptor_set_out=all.desc' : '--java_out=out']
+    List<File> inputs = [new File('first.proto'), new File('last.proto')]
+    List<List<String>> commands = []
+
+    when:
+    task.withProtocCommands(baseCmd, inputs, limit) { cmd -> commands.add(cmd) }
+
+    then:
+    commands == GenerateProtoTask.generateCmds(baseCmd, inputs, limit)
+
+    where:
+    enabled | limit
+    true    | 100
+    false   | 45
+  }
+
+  void "test descriptor arguments cannot introduce extra lines"() {
+    given:
+    GenerateProtoTask task = setupBasicProject().tasks.generateProto
+    task.generateDescriptorSet = true
+    List<String> baseCmd = ['protoc', '--descriptor_set_out=all.desc']
+    List<File> inputs = [new File("first${separator}second.proto"), new File('last.proto')]
+    List<List<String>> commands = []
+
+    when:
+    task.withProtocCommands(baseCmd, inputs, 64) { cmd -> commands.add(cmd) }
+
+    then:
+    GradleException error = thrown()
+    error.message.contains('line break')
+    commands.empty
+    !task.temporaryDir.listFiles().any { file -> file.name.endsWith('.args') }
+
+    where:
+    separator << ['\n', '\r']
+  }
+
+  void "test the argument file is removed if the compiler fails"() {
+    given:
+    GenerateProtoTask task = setupBasicProject().tasks.generateProto
+    task.generateDescriptorSet = true
+    List<String> baseCmd = ['protoc', '--descriptor_set_out=all.desc']
+    List<File> inputs = [new File('first.proto'), new File('last.proto')]
+    File argumentFile
+
+    when:
+    task.withProtocCommands(baseCmd, inputs, 55) { cmd ->
+      argumentFile = new File(cmd[1].substring(1))
+      assert argumentFile.isFile()
+      throw new GradleException('compiler failed')
+    }
+
+    then:
+    GradleException error = thrown()
+    error.message == 'compiler failed'
+    !argumentFile.exists()
   }
 
   void "test generateCmds should not return commands when no protos are given"() {

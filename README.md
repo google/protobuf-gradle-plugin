@@ -406,6 +406,9 @@ protobuf {
 }
 ```
 
+If the command would exceed the plugin's length limit, the plugin passes all inputs to `protoc` in one argument file so that the descriptor set includes every input.
+This requires `protoc` 3.5 or newer.
+
 #### Change where files are generated
 
 Generated files are under `task.outputBaseDir` with a subdirectory per
