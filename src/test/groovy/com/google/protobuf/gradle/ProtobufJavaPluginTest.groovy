@@ -621,6 +621,47 @@ class ProtobufJavaPluginTest extends Specification {
     limit == GenerateProtoTask.DEFAULT_CMD_LENGTH_LIMIT
   }
 
+  void "test mkdirsForFile accepts a directory that another task has just created"() {
+    given: "a script directory that another task is faster to create"
+
+    File scriptDir = new File(ProjectBuilder.builder().build().projectDir, "build/scripts") {
+      @Override
+      boolean mkdirs() {
+        assert new File(path).mkdirs()
+        return super.mkdirs()
+      }
+    }
+    File script = new File(scriptDir, "trampoline.sh") {
+      @Override
+      File getParentFile() {
+        return scriptDir
+      }
+    }
+
+    when: "the directory for the script is created"
+
+    GenerateProtoTask.mkdirsForFile(script)
+
+    then: "it uses the existing directory"
+    noExceptionThrown()
+    scriptDir.isDirectory()
+  }
+
+  void "test mkdirsForFile fails when the directory cannot be created"() {
+    given: "a file in place of the script directory"
+
+    File scriptDir = new File(ProjectBuilder.builder().build().projectDir, "scripts")
+    scriptDir.text = "not a directory"
+
+    when: "the directory for the script is created"
+
+    GenerateProtoTask.mkdirsForFile(new File(scriptDir, "trampoline.sh"))
+
+    then: "it reports the script"
+    IOException e = thrown()
+    e.message.contains("trampoline.sh")
+  }
+
   void "test custom java executable in extension"() {
     given: "a basic project"
     Project project = setupBasicProject()

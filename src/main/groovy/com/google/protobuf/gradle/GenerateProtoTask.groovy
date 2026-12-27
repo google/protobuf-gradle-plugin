@@ -150,7 +150,9 @@ public abstract class GenerateProtoTask extends DefaultTask {
   }
 
   static void mkdirsForFile(File outputFile) throws IOException {
-    if (!outputFile.getParentFile().isDirectory() && !outputFile.getParentFile().mkdirs()) {
+    File dir = outputFile.getParentFile()
+    // mkdirs() also returns false if another task has just created the directory
+    if (!dir.mkdirs() && !dir.isDirectory()) {
       throw new IOException("unable to make directories for file: " + outputFile.getCanonicalPath())
     }
   }
